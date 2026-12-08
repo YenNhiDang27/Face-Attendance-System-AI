@@ -9,3 +9,4 @@ models/*.pt
 models/*.h5
 .DS_Store
 .env
+*.zip
