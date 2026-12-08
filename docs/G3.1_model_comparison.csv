@@ -1,0 +1,5 @@
+﻿Mo_Hinh,Val_Acc (%),Val_F1 (%),Test_Acc (%),Test_F1 (%),Toc_Do (ms/mat)
+1. Baseline (SVM Linear),100.0,100.0,100.0,100.0,0.045
+2. Tuned SVM (GridSearch),98.89,98.89,100.0,100.0,0.201
+3. Tuned KNN (Cosine),100.0,100.0,100.0,100.0,0.048
+4. Tuned MLP (Neural Net),98.89,98.89,96.67,96.64,0.006
