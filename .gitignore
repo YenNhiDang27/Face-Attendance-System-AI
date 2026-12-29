@@ -2,12 +2,14 @@ venv/
 __pycache__/
 *.pyc
 data/raw/*
+data/enrolled/
+docs/spoof_logs/
 !data/raw/.gitkeep
 data/processed/*
 !data/processed/.gitkeep
 models/*.pt
+!models/G2.3_yolov8n_baseline_best.pt
 models/*.h5
 .DS_Store
 .env
 *.zip
-data/enrolled/
