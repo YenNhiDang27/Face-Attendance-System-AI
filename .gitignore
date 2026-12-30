@@ -10,6 +10,7 @@ data/processed/*
 models/*.pt
 !models/G2.3_yolov8n_baseline_best.pt
 models/*.h5
+.streamlit/secrets.toml
 .DS_Store
 .env
 *.zip

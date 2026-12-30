@@ -28,12 +28,32 @@ from report_exporter import (
     sort_df_vietnamese_alpha,
     style_course_matrix_for_ui,
 )
+from ui_theme import (
+    draw_hud_overlay,
+    draw_modern_bbox,
+    inject_modern_css,
+    render_camera_standby,
+    render_challenge_card,
+    render_donut_chart_html,
+    render_hero_header,
+    render_kpi_cards,
+    render_legend_bar,
+    render_phase_banner,
+    render_progress_card,
+    render_rules_pills,
+    render_section_header,
+    render_sessions_bar_html,
+    render_sidebar_brand,
+)
 
 st.set_page_config(
-    page_title="Hệ thống Điểm danh Khuôn mặt AI (Liveness + Khung Giờ + Tổng Hợp Môn)",
-    page_icon="🛡️",
+    page_title="SmartAttend AI — Điểm danh Khuôn mặt Thông minh",
+    page_icon="🎓",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
+
+inject_modern_css()
 
 
 @st.cache_resource
@@ -58,10 +78,27 @@ def get_eval_datetime(session_row, use_test_clock, test_time_val):
     return datetime.now()
 
 
+def render_spoof_gallery(df_spoof):
+    """Hiển thị ảnh bằng chứng nghi ngờ giả mạo (nếu tệp ảnh tồn tại cục bộ)."""
+    if df_spoof is None or df_spoof.empty or "Ảnh bằng chứng" not in df_spoof.columns:
+        return
+    valid_items = []
+    for _, r in df_spoof.iterrows():
+        path = str(r.get("Ảnh bằng chứng") or "")
+        if path and os.path.exists(path):
+            cap = f"{r.get('Mã SV nghi ngờ', 'Không rõ')} • {str(r.get('Thời gian', ''))[:19]}"
+            valid_items.append((path, cap))
+    if not valid_items:
+        return
+    with st.expander("🖼️ Xem ảnh bằng chứng nghi ngờ giả mạo", expanded=False):
+        cols = st.columns(4)
+        for idx, (img_path, caption_txt) in enumerate(valid_items[:8]):
+            cols[idx % 4].image(img_path, caption=caption_txt, use_container_width=True)
+
+
 def render_attendance_panel(
     db, session_id, session_row, course_row, table_placeholder, summary_placeholder, export_placeholder, btn_key
 ):
-    """Cập nhật bảng danh sách đã quét + đếm Đúng giờ/Trễ/Vắng + nút Xuất Excel buổi học."""
     df_scanned = db.get_scanned_attendance(session_id)
     df_report = db.get_attendance_report(session_id)
     df_rules = pd.DataFrame(format_rules_rows(session_row))
@@ -80,18 +117,40 @@ def render_attendance_panel(
     not_scanned_cnt = max(0, absent_total_cnt - absent_scanned_cnt)
 
     with summary_placeholder.container():
-        st.markdown("**Ghi nhận theo khung điều kiện điểm danh:**")
-        k1, k2, k3 = st.columns(3)
-        k1.metric("Đúng giờ", on_time_cnt)
-        k2.metric("Trễ", late_cnt)
-        k3.metric("Vắng", absent_total_cnt)
-        st.caption(
-            f"Mục Vắng gồm **{absent_scanned_cnt}** SV quét sau hạn trễ + **{not_scanned_cnt}** SV chưa quét "
-            f"(Tổng lớp: **{len(df_report)}** SV)."
+        render_kpi_cards(
+            [
+                {
+                    "label": "Đúng giờ",
+                    "value": on_time_cnt,
+                    "icon": "✔",
+                    "color": "#059669",
+                    "bg_soft": "#ECFDF5",
+                    "bar_gradient": "linear-gradient(90deg,#10B981,#34D399)",
+                    "sub": "Đạt khung chuẩn",
+                },
+                {
+                    "label": "Trễ",
+                    "value": late_cnt,
+                    "icon": "●",
+                    "color": "#D97706",
+                    "bg_soft": "#FFFBEB",
+                    "bar_gradient": "linear-gradient(90deg,#F59E0B,#FBBF24)",
+                    "sub": "Trong hạn trễ",
+                },
+                {
+                    "label": "Vắng",
+                    "value": absent_total_cnt,
+                    "icon": "✘",
+                    "color": "#E11D48",
+                    "bg_soft": "#FFF1F2",
+                    "bar_gradient": "linear-gradient(90deg,#F43F5E,#FB7185)",
+                    "sub": f"{absent_scanned_cnt} quét trễ • {not_scanned_cnt} chưa quét",
+                },
+            ],
+            min_col_px=100,
         )
-        st.dataframe(df_rules, use_container_width=True, hide_index=True)
+        render_rules_pills(session_row)
 
-    # Nút xuất Excel ngay cho 1 buổi học (đặt ngoài vòng lặp camera hoặc tạo lại theo key mới)
     if export_placeholder is not None:
         excel_bytes = export_session_excel(session_row, df_report, df_rules, df_spoof, course_row=course_row)
         so_buoi = session_row.get("SoThuTuBuoi")
@@ -106,30 +165,12 @@ def render_attendance_panel(
         )
 
 
-def render_phase_banner(banner_placeholder, session_row, eval_dt, is_test_mode):
-    _, note, is_open, phase = evaluate_attendance_status(session_row, eval_dt)
-    clock_str = eval_dt.strftime("%H:%M:%S %d/%m/%Y")
-    tag = " *(Giờ kiểm thử)*" if is_test_mode else " *(Thời gian thực)*"
+# =========================================================
+# SIDEBAR MIDNIGHT NAVY
+# =========================================================
+render_sidebar_brand()
 
-    if phase == "ON_TIME":
-        banner_placeholder.success(f"🟢 **{clock_str}**{tag} — Khung **ĐÚNG GIỜ**: {note}")
-    elif phase == "LATE":
-        banner_placeholder.warning(f"🟠 **{clock_str}**{tag} — Khung **TRỄ**: {note}")
-    elif phase == "ABSENT":
-        banner_placeholder.error(
-            f"🔴 **{clock_str}**{tag} — Khung **VẮNG**: {note} *(quét lúc này vẫn lưu vào CSDL là Vắng)*"
-        )
-    elif phase == "CLOSED":
-        banner_placeholder.error(f"⛔ **{clock_str}**{tag} — **ĐÃ ĐÓNG LỚP**: {note}.")
-    elif phase == "NOT_STARTED":
-        banner_placeholder.info(f"⏳ **{clock_str}**{tag} — {note}.")
-    else:
-        banner_placeholder.info(f"ℹ️ **{clock_str}**{tag} — {note}.")
-    return is_open, phase
-
-
-# --- SIDEBAR CẤU HÌNH HỆ THỐNG ---
-st.sidebar.title("⚙️ Cấu hình hệ thống")
+st.sidebar.subheader("⚙️ Cấu hình nhận diện AI")
 server_name = st.sidebar.text_input("SQL Server Instance", value="localhost")
 cosine_th = st.sidebar.slider(
     "Ngưỡng Cosine (Unknown Threshold)",
@@ -155,9 +196,9 @@ liveness_timeout = st.sidebar.slider("Thời gian hoàn thành thử thách (gi�
 st.sidebar.divider()
 st.sidebar.subheader("🕒 Kiểm thử khung giờ")
 use_test_clock = st.sidebar.toggle(
-    "Giả lập giờ quét (chỉ để test/demo)",
+    "Giả lập giờ quét (test / demo)",
     value=False,
-    help="Tắt để dùng giờ thực của máy tính. Bật nếu muốn demo Đúng giờ / Trễ / Vắng / Đóng lớp.",
+    help="Tắt để dùng giờ thực của máy tính. Bật để demo Đúng giờ / Trễ / Vắng / Đóng lớp.",
 )
 test_time_val = None
 if use_test_clock:
@@ -189,27 +230,37 @@ except Exception as e:
     st.error(f"Lỗi kết nối SQL Server (`{server_name}`): {e}")
     st.stop()
 
-st.title("🛡️ Hệ thống Điểm danh & Giám sát Hiện diện Thông minh")
-st.caption(
-    "YOLOv8n + FaceNet 512-D + Hybrid Liveness + Quản lý Môn học (10 buổi) & Khung giờ (Đúng giờ / Trễ / Vắng) + SQL Server"
+# =========================================================
+# HERO BANNER ĐẦU TRANG
+# =========================================================
+all_students_cnt = len(db.get_all_students())
+all_courses_df = db.get_courses()
+render_hero_header(
+    total_students=all_students_cnt,
+    total_courses=len(all_courses_df),
+    liveness_on=enable_liveness,
 )
 
 tab1, tab2, tab3 = st.tabs([
     "📷 Điểm danh Thời gian thực",
     "🧑‍🎓 Đăng ký Sinh viên mới",
-    "📊 Thống kê Buổi học & Tổng hợp Môn học",
+    "📊 Thống kê & Tổng hợp Môn học",
 ])
 
 # =========================================================
 # TAB 1: ĐIỂM DANH REAL-TIME (KHUNG MÔN HỌC -> KHUNG BUỔI HỌC)
 # =========================================================
 with tab1:
-    col_left, col_right = st.columns([1.8, 1.2])
+    col_left, col_right = st.columns([1.75, 1.25], gap="large")
 
     with col_right:
-        st.subheader("1. Quản lý Môn học & Buổi học")
+        render_section_header(
+            "📚",
+            "Quản lý Môn học & Buổi học",
+            "Tạo khung môn học (10 buổi) rồi mở từng buổi theo ca giờ",
+            gradient="linear-gradient(135deg,#1D4ED8,#4F46E5)",
+        )
 
-        # --- KHUNG TẠO MÔN HỌC (VD: Trí tuệ nhân tạo, 01/03/2026 - 01/06/2026, 10 buổi) ---
         with st.expander("➕ Tạo khung Môn học mới (VD: 10 buổi học)"):
             c_ten_mon = st.text_input("Tên môn học *", placeholder="VD: Trí tuệ nhân tạo", key="new_course_name")
             cc1, cc2 = st.columns(2)
@@ -252,19 +303,20 @@ with tab1:
             selected_course_id = course_options[sel_course_lbl]
             selected_course_row = course_map[selected_course_id]
 
-            # --- KHUNG NHỎ TẠO BUỔI ĐIỂM DANH CHO MÔN ĐÃ CHỌN ---
             total_b = int(selected_course_row["TongSoBuoi"])
-            next_order = db.get_next_session_number(selected_course_id, total_b)
+            created_b = int(selected_course_row["SoBuoiDaTao"])
+            render_progress_card(f"Tiến độ môn {selected_course_row['TenMonHoc']}", created_b, total_b)
 
+            next_order = db.get_next_session_number(selected_course_id, total_b)
             if next_order is None:
                 st.success(
                     f"✅ Đã tạo đủ **{total_b}/{total_b} buổi** cho môn **{selected_course_row['TenMonHoc']}**. "
-                    "Vào **Tab 3** để xuất file Excel tổng hợp môn học!"
+                    "Mở **Tab 3** để xem ma trận & xuất Excel tổng hợp!"
                 )
             else:
                 with st.expander(
                     f"➕ Mở buổi điểm danh mới (Gợi ý: Buổi {next_order}/{total_b})",
-                    expanded=(int(selected_course_row["SoBuoiDaTao"]) == 0),
+                    expanded=(created_b == 0),
                 ):
                     c_ord, c_date = st.columns([0.8, 1.2])
                     so_buoi_chon = c_ord.number_input(
@@ -281,7 +333,7 @@ with tab1:
                     c_kt_mon = parse_sql_date(selected_course_row["NgayKetThuc"])
                     if c_bd_mon and c_kt_mon and not (c_bd_mon <= ngay_hoc_new <= c_kt_mon):
                         st.caption(
-                            f"⚠️ Lưu ý: Ngày chọn đang ngoài khung môn học "
+                            f"⚠️ Ngày chọn đang ngoài khung môn học "
                             f"({c_bd_mon.strftime('%d/%m/%Y')} – {c_kt_mon.strftime('%d/%m/%Y')})."
                         )
 
@@ -362,7 +414,6 @@ with tab1:
             session_options[lbl] = sid_int
             session_map[sid_int] = row.to_dict()
 
-        # Mặc định chọn buổi mới nhất vừa tạo
         default_idx = len(session_options) - 1 if selected_course_id is not None else 0
         selected_label = st.selectbox(
             "Chọn buổi điểm danh:",
@@ -376,13 +427,24 @@ with tab1:
         run_cam = st.toggle("🟢 Bật Camera Điểm danh", value=False)
         challenge_box = st.empty()
         status_placeholder = st.empty()
-        st.divider()
-        st.subheader("2. Danh sách đã điểm danh")
+
+        render_section_header(
+            "📋",
+            "Danh sách đã điểm danh",
+            "Cập nhật trực tiếp từ camera & phân loại Đúng giờ / Trễ / Vắng",
+            gradient="linear-gradient(135deg,#059669,#0D9488)",
+        )
         table_placeholder = st.empty()
         summary_placeholder = st.empty()
         export_session_placeholder = st.empty()
 
     with col_left:
+        render_section_header(
+            "🎥",
+            "Khung quét Camera Thời gian thực",
+            "Khung nhận diện Face ID • Xác thực thực thể sống đa lớp",
+            gradient="linear-gradient(135deg,#0B1730,#2563EB)",
+        )
         phase_banner_placeholder = st.empty()
         eval_dt_now = get_eval_datetime(session_row, use_test_clock, test_time_val)
         is_session_open, session_phase = render_phase_banner(
@@ -402,13 +464,19 @@ with tab1:
         )
 
         if not run_cam:
-            if is_session_open:
-                st.info(
-                    "Bật công tắc **Bật Camera Điểm danh** ở cột bên phải. "
-                    "Sau khi quét xong, bấm **📥 Xuất Excel thống kê buổi học này (.xlsx)** ngay dưới bảng."
-                )
-            else:
-                st.warning("Buổi học hiện không nằm trong khung giờ mở lớp. Bạn có thể chọn buổi khác hoặc bật Giả lập giờ để test.")
+            with frame_placeholder.container():
+                if is_session_open:
+                    render_camera_standby(
+                        "📸",
+                        "Camera đang ở chế độ chờ",
+                        "Gạt công tắc “Bật Camera Điểm danh” ở cột bên phải để bắt đầu quét khuôn mặt và tự động ghi nhận Đúng giờ / Trễ / Vắng theo thời gian thực.",
+                    )
+                else:
+                    render_camera_standby(
+                        "⛔",
+                        "Buổi học hiện ngoài khung giờ mở lớp",
+                        "Bạn có thể chọn buổi học khác hoặc bật công tắc “Giả lập giờ quét” ở thanh cấu hình bên trái để kiểm thử.",
+                    )
         else:
             cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
             if not cap.isOpened():
@@ -607,66 +675,44 @@ with tab1:
                                     cooldown_until = now_mono + 2.5
 
                                 else:
-                                    banner_ascii, prompt_vi = active_challenge.get_prompt()
-                                    challenge_box.warning(
-                                        f"🛡️ **Đang xác thực: {active_challenge.student_id} - {active_challenge.full_name}**\n\n"
-                                        f"{prompt_vi}"
-                                    )
+                                    banner_ascii, _ = active_challenge.get_prompt()
+                                    render_challenge_card(challenge_box, active_challenge)
 
                     for det in last_detections:
                         x1, y1, x2, y2 = det["bbox"]
                         sim = det["similarity"]
                         if active_challenge is not None and det["student_id"] == active_challenge.student_id:
-                            color = (0, 180, 255)
-                            label = f"{det['student_id']} - DANG XAC THUC LIVENESS"
+                            color = (11, 158, 245)  # Amber BGR
+                            label = f"{det['student_id']} | DANG XAC THUC"
                         elif det["is_known"]:
                             sid = det["student_id"]
                             if sid in marked_status_map:
                                 st_val = marked_status_map[sid]
                                 if st_val in ("Đúng giờ", "Có mặt"):
-                                    color = (0, 190, 0)
-                                    label = f"{sid} ({sim:.2f}) - DUNG GIO"
+                                    color = (129, 185, 16)   # Emerald BGR
+                                    label = f"{sid} ({sim:.2f}) | DUNG GIO"
                                 elif st_val == "Trễ":
-                                    color = (0, 140, 255)
-                                    label = f"{sid} ({sim:.2f}) - TRE"
+                                    color = (11, 158, 245)   # Amber BGR
+                                    label = f"{sid} ({sim:.2f}) | TRE"
                                 else:
-                                    color = (0, 0, 220)
-                                    label = f"{sid} ({sim:.2f}) - VANG (QUA HAN)"
+                                    color = (94, 63, 244)    # Coral Rose BGR
+                                    label = f"{sid} ({sim:.2f}) | VANG (QUA HAN)"
                             elif not is_session_open:
-                                color = (100, 100, 100)
-                                label = f"{sid} - LOP DA DONG"
+                                color = (139, 116, 100)      # Slate BGR
+                                label = f"{sid} | LOP DA DONG"
                             else:
-                                color = (255, 170, 0)
-                                label = f"{sid} ({sim:.2f}) - Nhan dien {confirm_counter.get(sid, 0)}/{confirm_frames_req}"
+                                color = (235, 99, 37)        # Royal Blue BGR
+                                label = f"{sid} ({sim:.2f}) | {confirm_counter.get(sid, 0)}/{confirm_frames_req}"
                         else:
-                            color = (0, 0, 230)
+                            color = (72, 29, 225)            # Crimson BGR
                             label = f"Unknown ({sim:.2f})"
 
-                        cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
-                        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
-                        cv2.rectangle(frame, (x1, max(0, y1 - th - 10)), (x1 + tw + 6, y1), color, -1)
-                        cv2.putText(
-                            frame, label, (x1 + 3, max(15, y1 - 5)),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2,
-                        )
-
-                    if banner_ascii:
-                        fh, fw = frame.shape[:2]
-                        cv2.rectangle(frame, (0, fh - 48), (fw, fh), (20, 40, 90), -1)
-                        cv2.putText(
-                            frame, banner_ascii, (15, fh - 16),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.72, (0, 255, 255), 2,
-                        )
+                        draw_modern_bbox(frame, x1, y1, x2, y2, label, color)
 
                     curr_time = time.time()
                     fps = 1.0 / max(curr_time - prev_time, 1e-6)
                     prev_time = curr_time
-                    mode_tag = "Liveness: ON" if enable_liveness else "Liveness: OFF"
-                    cv2.putText(
-                        frame,
-                        f"FPS: {fps:.1f} | {mode_tag} | Phase: {session_phase}",
-                        (15, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 0), 2,
-                    )
+                    draw_hud_overlay(frame, fps, enable_liveness, session_phase, banner_ascii=banner_ascii)
 
                     frame_placeholder.image(
                         cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
@@ -680,9 +726,57 @@ with tab1:
 # TAB 2: ĐĂNG KÝ SINH VIÊN MỚI
 # =========================================================
 with tab2:
-    c1, c2 = st.columns([1, 1.3])
+    stu_all_tab2 = db.get_all_students()
+    render_kpi_cards(
+        [
+            {
+                "label": "Sinh viên SQL",
+                "value": len(stu_all_tab2),
+                "icon": "🧑‍🎓",
+                "color": "#1D4ED8",
+                "bg_soft": "#EFF6FF",
+                "bar_gradient": "linear-gradient(90deg,#1D4ED8,#3B82F6)",
+                "sub": "Hồ sơ đã đồng bộ",
+            },
+            {
+                "label": "Kho vector AI",
+                "value": len(engine.students_db),
+                "icon": "🧠",
+                "color": "#0D9488",
+                "bg_soft": "#F0FDFA",
+                "bar_gradient": "linear-gradient(90deg,#0D9488,#2DD4BF)",
+                "sub": "Tâm cụm 512 chiều",
+            },
+            {
+                "label": "Chuẩn lấy mẫu",
+                "value": "20 ảnh",
+                "icon": "📸",
+                "color": "#7C3AED",
+                "bg_soft": "#F5F3FF",
+                "bar_gradient": "linear-gradient(90deg,#7C3AED,#A78BFA)",
+                "sub": "Không cần train lại",
+            },
+            {
+                "label": "Lọc độ nét",
+                "value": "≥ 25,0",
+                "icon": "✨",
+                "color": "#D97706",
+                "bg_soft": "#FFFBEB",
+                "bar_gradient": "linear-gradient(90deg,#F59E0B,#FBBF24)",
+                "sub": "Phương sai Laplacian",
+            },
+        ],
+        min_col_px=150,
+    )
+
+    c1, c2 = st.columns([1.05, 1.3], gap="large")
     with c1:
-        st.subheader("Thông tin sinh viên")
+        render_section_header(
+            "📝",
+            "Thông tin hồ sơ sinh viên",
+            "Tạo mới hoặc cập nhật sinh viên theo thời gian thực",
+            gradient="linear-gradient(135deg,#4F46E5,#7C3AED)",
+        )
         reg_sid = st.text_input("Mã sinh viên *", placeholder="VD: DH23TIN05_02")
         reg_name = st.text_input("Họ và tên *", placeholder="VD: Nguyễn Văn A")
         reg_class = st.text_input("Lớp", value="DH23TIN05")
@@ -690,22 +784,41 @@ with tab2:
         start_reg = st.button("📸 Bắt đầu quét khuôn mặt đăng ký", type="primary", use_container_width=True)
 
         st.divider()
-        st.subheader("Danh sách sinh viên trong SQL Server (xếp AlphaB)")
-        stu_all = db.get_all_students()
-        if not stu_all.empty:
+        render_section_header(
+            "🗂️",
+            "Danh sách sinh viên trong SQL Server",
+            "Tự động sắp xếp AlphaB theo tên tiếng Việt",
+            gradient="linear-gradient(135deg,#0D9488,#10B981)",
+        )
+        if not stu_all_tab2.empty:
             stu_disp = sort_df_vietnamese_alpha(
-                stu_all.rename(columns={"MaSV": "Mã SV", "HoTen": "Họ và tên", "Lop": "Lớp", "NgayDangKy": "Ngày đăng ký"}),
+                stu_all_tab2.rename(
+                    columns={"MaSV": "Mã SV", "HoTen": "Họ và tên", "Lop": "Lớp", "NgayDangKy": "Ngày đăng ký"}
+                ),
                 name_col="Họ và tên",
                 id_col="Mã SV",
             )
             st.dataframe(stu_disp, use_container_width=True, hide_index=True)
 
     with c2:
+        render_section_header(
+            "🎥",
+            "Khung thu mẫu khuôn mặt",
+            "Nhìn thẳng và xoay nhẹ trái / phải ở nơi đủ ánh sáng",
+            gradient="linear-gradient(135deg,#1B365D,#0D9488)",
+        )
         reg_cam_placeholder = st.empty()
         reg_progress = st.progress(0)
         reg_status = st.empty()
 
-        if start_reg:
+        if not start_reg:
+            with reg_cam_placeholder.container():
+                render_camera_standby(
+                    "🧑‍🎓",
+                    "Sẵn sàng quét khuôn mặt đăng ký",
+                    "Nhập Mã sinh viên, Họ và tên ở cột bên trái rồi bấm “Bắt đầu quét khuôn mặt đăng ký”. Hệ thống sẽ tự động lọc ảnh sắc nét và lưu tâm cụm 512 chiều.",
+                )
+        else:
             if not reg_sid.strip() or not reg_name.strip():
                 st.error("Vui lòng nhập đầy đủ Mã sinh viên và Họ tên.")
             else:
@@ -737,8 +850,9 @@ with tab2:
                             x1, y1, x2, y2, _ = boxes[0]
                             face_crop = frame[y1:y2, x1:x2]
                             sharp = engine.is_sharp(face_crop)
-                            color = (0, 255, 0) if sharp else (0, 165, 255)
-                            cv2.rectangle(display, (x1, y1), (x2, y2), color, 2)
+                            color = (129, 185, 16) if sharp else (11, 158, 245)
+                            tag = "SHARP - CAPTURING" if sharp else "BLUR - HOLD STILL"
+                            draw_modern_bbox(display, x1, y1, x2, y2, tag, color)
 
                             if sharp and (time.time() - last_cap >= 0.25):
                                 embeddings.append(engine.extract_embedding(face_crop))
@@ -749,9 +863,11 @@ with tab2:
                                 last_cap = time.time()
                                 reg_progress.progress(len(embeddings) / num_samples)
 
-                        cv2.putText(
-                            display, f"Samples: {len(embeddings)}/{num_samples}",
-                            (15, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (255, 255, 0), 2,
+                        draw_hud_overlay(
+                            display,
+                            fps=0.0,
+                            liveness_on=False,
+                            phase=f"ENROLL {len(embeddings)}/{num_samples}",
                         )
                         reg_cam_placeholder.image(
                             cv2.cvtColor(display, cv2.COLOR_BGR2RGB),
@@ -779,9 +895,7 @@ with tab3:
         ],
         horizontal=True,
     )
-    st.divider()
 
-    # -------- CHẾ ĐỘ 1: TỔNG HỢP MÔN HỌC (10 BUỔI) --------
     if report_mode.startswith("📚"):
         courses_df = db.get_courses()
         if courses_df.empty:
@@ -814,34 +928,79 @@ with tab3:
             )
             total_planned = int(rep_course["TongSoBuoi"])
 
-            if num_opened >= total_planned:
-                st.success(f"🎉 Môn **{rep_course['TenMonHoc']}** đã hoàn thành đủ **{num_opened}/{total_planned} buổi** — sẵn sàng xuất báo cáo tổng kết môn!")
-            else:
-                st.info(
-                    f"📌 Tiến độ hiện tại: **{num_opened}/{total_planned} buổi** đã mở "
-                    f"(các buổi chưa mở hiển thị dấu `-`; bạn vẫn có thể xem trước và xuất Excel ngay lúc này)."
-                )
-            st.progress(min(1.0, num_opened / max(total_planned, 1)))
+            render_progress_card(f"Tiến độ môn {rep_course['TenMonHoc']}", num_opened, total_planned)
 
             tot_ontime = int(matrix_df["Đúng giờ"].sum()) if not matrix_df.empty else 0
             tot_late = int(matrix_df["Trễ"].sum()) if not matrix_df.empty else 0
             tot_absent = int(matrix_df["Vắng"].sum()) if not matrix_df.empty else 0
-            k1, k2, k3, k4, k5 = st.columns(5)
-            k1.metric("Tổng SV lớp", len(matrix_df))
-            k2.metric("Tổng lượt Đúng giờ", tot_ontime)
-            k3.metric("Tổng lượt Trễ", tot_late)
-            k4.metric("Tổng lượt Vắng", tot_absent)
-            k5.metric("Cảnh báo giả mạo", len(spoof_course_df))
-
-            st.caption(
-                f"Quy ước ký hiệu theo buổi: "
-                f"**{SYM_ONTIME} (Xanh lá)** = Đúng giờ  |  "
-                f"**{SYM_LATE} (Cam)** = Trễ  |  "
-                f"**{SYM_ABSENT} (Đỏ)** = Vắng  |  "
-                f"**-** = Buổi chưa mở  •  *Danh sách xếp theo AlphaB tên tiếng Việt.*"
+            render_kpi_cards(
+                [
+                    {
+                        "label": "Tổng SV lớp",
+                        "value": len(matrix_df),
+                        "icon": "👥",
+                        "color": "#1D4ED8",
+                        "bg_soft": "#EFF6FF",
+                        "bar_gradient": "linear-gradient(90deg,#1D4ED8,#3B82F6)",
+                        "sub": "Xếp AlphaB",
+                    },
+                    {
+                        "label": "Đúng giờ",
+                        "value": tot_ontime,
+                        "icon": "✔",
+                        "color": "#059669",
+                        "bg_soft": "#ECFDF5",
+                        "bar_gradient": "linear-gradient(90deg,#10B981,#34D399)",
+                        "sub": "Tổng lượt cả môn",
+                    },
+                    {
+                        "label": "Trễ",
+                        "value": tot_late,
+                        "icon": "●",
+                        "color": "#D97706",
+                        "bg_soft": "#FFFBEB",
+                        "bar_gradient": "linear-gradient(90deg,#F59E0B,#FBBF24)",
+                        "sub": "Tổng lượt cả môn",
+                    },
+                    {
+                        "label": "Vắng",
+                        "value": tot_absent,
+                        "icon": "✘",
+                        "color": "#E11D48",
+                        "bg_soft": "#FFF1F2",
+                        "bar_gradient": "linear-gradient(90deg,#F43F5E,#FB7185)",
+                        "sub": "Tổng lượt cả môn",
+                    },
+                    {
+                        "label": "Cảnh báo",
+                        "value": len(spoof_course_df),
+                        "icon": "🚨",
+                        "color": "#7C3AED",
+                        "bg_soft": "#F5F3FF",
+                        "bar_gradient": "linear-gradient(90deg,#7C3AED,#EC4899)",
+                        "sub": "Nghi ngờ giả mạo",
+                    },
+                ],
+                min_col_px=150,
             )
 
-            st.subheader(f"📋 Bảng tổng hợp điểm danh môn {rep_course['TenMonHoc']} ({total_planned} buổi)")
+            vc1, vc2 = st.columns([1, 1.35], gap="medium")
+            with vc1:
+                st.markdown(
+                    render_donut_chart_html(tot_ontime, tot_late, tot_absent, "Cơ cấu chuyên cần toàn môn"),
+                    unsafe_allow_html=True,
+                )
+            with vc2:
+                st.markdown(render_sessions_bar_html(sessions_detail_df), unsafe_allow_html=True)
+
+            render_section_header(
+                "📋",
+                f"Bảng tổng hợp điểm danh môn {rep_course['TenMonHoc']} ({total_planned} buổi)",
+                f"Tiến độ {num_opened}/{total_planned} buổi • Danh sách xếp AlphaB tiếng Việt",
+                gradient="linear-gradient(135deg,#1B365D,#0D9488)",
+            )
+            render_legend_bar(SYM_ONTIME, SYM_LATE, SYM_ABSENT)
+
             st.dataframe(
                 style_course_matrix_for_ui(matrix_df, session_cols),
                 use_container_width=True,
@@ -864,13 +1023,18 @@ with tab3:
             with st.expander("🗓️ Bảng chi tiết từng buổi học trong môn"):
                 st.dataframe(sessions_detail_df, use_container_width=True, hide_index=True)
 
-            st.subheader("🚨 Nhật ký cảnh báo giả mạo của môn học")
+            render_section_header(
+                "🚨",
+                "Nhật ký cảnh báo giả mạo của môn học",
+                "Lưu vết tự động khi phát hiện ảnh tĩnh, video quay sẵn hoặc tráo mặt",
+                gradient="linear-gradient(135deg,#E11D48,#9333EA)",
+            )
             if spoof_course_df.empty:
                 st.success("Chưa ghi nhận cảnh báo giả mạo nào trong môn học này.")
             else:
                 st.dataframe(spoof_course_df, use_container_width=True, hide_index=True)
+                render_spoof_gallery(spoof_course_df)
 
-    # -------- CHẾ ĐỘ 2: CHI TIẾT 1 BUỔI HỌC --------
     else:
         sessions_df = db.get_sessions()
         if sessions_df.empty:
@@ -911,18 +1075,81 @@ with tab3:
             absent_sv = int(df_report["Trạng thái"].isin(["Vắng", "Vắng mặt"]).sum())
             rate = ((on_time_sv + late_sv) / total_sv * 100) if total_sv > 0 else 0.0
 
-            m1, m2, m3, m4, m5, m6 = st.columns(6)
-            m1.metric("Tổng số SV", total_sv)
-            m2.metric("Đúng giờ", on_time_sv)
-            m3.metric("Trễ", late_sv)
-            m4.metric("Vắng", absent_sv)
-            m5.metric("Chuyên cần", f"{rate:.1f}%")
-            m6.metric("Cảnh báo giả mạo", len(df_spoof))
+            render_kpi_cards(
+                [
+                    {
+                        "label": "Tổng số SV",
+                        "value": total_sv,
+                        "icon": "👥",
+                        "color": "#1D4ED8",
+                        "bg_soft": "#EFF6FF",
+                        "bar_gradient": "linear-gradient(90deg,#1D4ED8,#3B82F6)",
+                    },
+                    {
+                        "label": "Đúng giờ",
+                        "value": on_time_sv,
+                        "icon": "✔",
+                        "color": "#059669",
+                        "bg_soft": "#ECFDF5",
+                        "bar_gradient": "linear-gradient(90deg,#10B981,#34D399)",
+                    },
+                    {
+                        "label": "Trễ",
+                        "value": late_sv,
+                        "icon": "●",
+                        "color": "#D97706",
+                        "bg_soft": "#FFFBEB",
+                        "bar_gradient": "linear-gradient(90deg,#F59E0B,#FBBF24)",
+                    },
+                    {
+                        "label": "Vắng",
+                        "value": absent_sv,
+                        "icon": "✘",
+                        "color": "#E11D48",
+                        "bg_soft": "#FFF1F2",
+                        "bar_gradient": "linear-gradient(90deg,#F43F5E,#FB7185)",
+                    },
+                    {
+                        "label": "Chuyên cần",
+                        "value": f"{rate:.1f}%",
+                        "icon": "📈",
+                        "color": "#0D9488",
+                        "bg_soft": "#F0FDFA",
+                        "bar_gradient": "linear-gradient(90deg,#0D9488,#06B6D4)",
+                    },
+                    {
+                        "label": "Cảnh báo",
+                        "value": len(df_spoof),
+                        "icon": "🚨",
+                        "color": "#7C3AED",
+                        "bg_soft": "#F5F3FF",
+                        "bar_gradient": "linear-gradient(90deg,#7C3AED,#EC4899)",
+                    },
+                ],
+                min_col_px=130,
+            )
 
-            with st.expander("🕒 Khung điều kiện điểm danh của buổi học", expanded=True):
-                st.dataframe(df_rules, use_container_width=True, hide_index=True)
+            sc1, sc2 = st.columns([1, 1.35], gap="medium")
+            with sc1:
+                st.markdown(
+                    render_donut_chart_html(on_time_sv, late_sv, absent_sv, "Tỷ lệ chuyên cần buổi học"),
+                    unsafe_allow_html=True,
+                )
+            with sc2:
+                render_section_header(
+                    "🕒",
+                    "Khung điều kiện điểm danh buổi học",
+                    "Tự động áp dụng theo tỷ lệ chuẩn 12,5% / 41,67%",
+                    gradient="linear-gradient(135deg,#0D9488,#2563EB)",
+                )
+                render_rules_pills(rep_session_row)
 
-            st.subheader("📋 Bảng điểm danh buổi học (xếp AlphaB)")
+            render_section_header(
+                "📋",
+                "Bảng điểm danh buổi học (xếp AlphaB)",
+                "Bao gồm trạng thái, thời gian, độ tin cậy Cosine và phương thức xác thực",
+                gradient="linear-gradient(135deg,#1B365D,#0D9488)",
+            )
             st.dataframe(df_report, use_container_width=True, hide_index=True)
 
             ts = datetime.now().strftime("%Y%m%d_%H%M")
@@ -948,9 +1175,14 @@ with tab3:
                 use_container_width=True,
             )
 
-            st.divider()
-            st.subheader("🚨 Nhật ký cảnh báo giả mạo của buổi học")
+            render_section_header(
+                "🚨",
+                "Nhật ký cảnh báo giả mạo của buổi học",
+                "Hiển thị chi tiết lý do chặn và ảnh bằng chứng cục bộ",
+                gradient="linear-gradient(135deg,#E11D48,#9333EA)",
+            )
             if df_spoof.empty:
                 st.success("Chưa ghi nhận trường hợp nghi ngờ giả mạo nào trong buổi học này.")
             else:
                 st.dataframe(df_spoof, use_container_width=True, hide_index=True)
+                render_spoof_gallery(df_spoof)
