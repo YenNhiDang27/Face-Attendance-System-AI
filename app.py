@@ -7,6 +7,8 @@ import streamlit as st
 from datetime import date, datetime, timedelta, time as dtime
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "src"))
+from auth import require_login, render_sidebar_user_panel
+from admin_panel import render_admin_tab
 from face_engine import FaceAttendanceEngine
 from database import AttendanceDB
 from liveness import LivenessDetector, ChallengeSession
@@ -221,6 +223,7 @@ if enable_liveness:
         st.stop()
 
 try:
+    # db = load_db(server_name) + db.test_connection() + current_user = require_login(db)
     db = load_db(server_name)
     db.test_connection()
     db.sync_students_from_pkl(engine.students_db)
@@ -229,7 +232,23 @@ except Exception as e:
     st.sidebar.error("Chưa kết nối được SQL Server")
     st.error(f"Lỗi kết nối SQL Server (`{server_name}`): {e}")
     st.stop()
+current_user = require_login(db)
+render_sidebar_user_panel(db, current_user)  
+try:
+    engine = load_engine()
+    engine.cosine_threshold = cosine_th
+    db.sync_students_from_pkl(engine.students_db)
+except Exception as e:
+    st.error(f"Lỗi tải mô hình AI: {e}")
+    st.stop()
 
+liveness_detector = None
+if enable_liveness:
+    try:
+        liveness_detector = load_liveness()
+    except Exception as e:
+        st.error(f"Lỗi khởi tạo MediaPipe Liveness: {e}")
+        st.stop()
 # =========================================================
 # HERO BANNER ĐẦU TRANG
 # =========================================================
@@ -241,11 +260,13 @@ render_hero_header(
     liveness_on=enable_liveness,
 )
 
-tab1, tab2, tab3 = st.tabs([
+tab1, tab2, tab3, tab4 = st.tabs([
     "📷 Điểm danh Thời gian thực",
     "🧑‍🎓 Đăng ký Sinh viên mới",
     "📊 Thống kê & Tổng hợp Môn học",
+    "🛠️ Quản trị, Có phép & Nhật ký",
 ])
+
 
 # =========================================================
 # TAB 1: ĐIỂM DANH REAL-TIME (KHUNG MÔN HỌC -> KHUNG BUỔI HỌC)
@@ -1186,3 +1207,6 @@ with tab3:
             else:
                 st.dataframe(df_spoof, use_container_width=True, hide_index=True)
                 render_spoof_gallery(df_spoof)
+            with tab4:
+                render_admin_tab(db, engine, current_user)
+

@@ -19,6 +19,8 @@ SYM_ONTIME = "✔"
 SYM_LATE = "●"
 SYM_ABSENT = "✘"
 SYM_PENDING = "-"
+SYM_EXCUSED = "P"
+
 
 
 def _vi_word_key(word):
@@ -57,7 +59,10 @@ def status_to_symbol(status_val):
         return SYM_ONTIME
     if s == "Trễ":
         return SYM_LATE
+    if s == "Có phép":
+        return SYM_EXCUSED
     return SYM_ABSENT
+    
 
 
 def build_course_summary(course_row, students_df, sessions_df, attendance_raw_df):
@@ -204,6 +209,8 @@ def style_course_matrix_for_ui(matrix_df, session_cols):
             return "color: #C0392B; background-color: #FDEDEC; font-weight: 700; text-align: center;"
         if val == SYM_PENDING:
             return "color: #95A5A6; text-align: center;"
+        if val == SYM_EXCUSED:
+            return "color: #1D4ED8; background-color: #EFF6FF; font-weight: 700; text-align: center;"
         return ""
 
     styler = matrix_df.style
@@ -233,6 +240,9 @@ def _excel_styles():
         "font_late": Font(name="Segoe UI Symbol", size=12, bold=True, color="D35400"),
         "font_absent": Font(name="Segoe UI Symbol", size=12, bold=True, color="C0392B"),
         "font_pending": Font(name="Times New Roman", size=11, color="7F8C8D"),
+        "fill_excused": PatternFill("solid", fgColor="EFF6FF"),
+        "font_excused": Font(name="Times New Roman", size=11, bold=True, color="1D4ED8"),
+
     }
 
 

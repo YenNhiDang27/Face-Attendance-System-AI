@@ -9,7 +9,10 @@ import streamlit as st
 from datetime import date, datetime, timedelta, time as dtime
 from streamlit_webrtc import WebRtcMode, webrtc_streamer
 
+
 sys.path.append(os.path.join(os.path.dirname(__file__), "src"))
+from auth import require_login, render_sidebar_user_panel
+from admin_panel import render_admin_tab
 from face_engine import FaceAttendanceEngine
 from database import AttendanceDB
 from liveness import LivenessDetector, ChallengeSession
@@ -389,6 +392,25 @@ try:
 except Exception as e:
     st.error(f"Lỗi khởi tạo hệ thống: {e}")
     st.stop()
+current_user = require_login(db)
+render_sidebar_user_panel(db, current_user)
+
+# 2. Đăng nhập xong mới nạp YOLOv8n + FaceNet + MediaPipe
+try:
+    engine = load_engine()
+    engine.cosine_threshold = cosine_th
+    db.sync_students_from_pkl(engine.students_db)
+except Exception as e:
+    st.error(f"Lỗi tải mô hình AI: {e}")
+    st.stop()
+
+liveness_detector = None
+if enable_liveness:
+    try:
+        liveness_detector = load_liveness()
+    except Exception as e:
+        st.error(f"Lỗi khởi tạo MediaPipe Liveness: {e}")
+        st.stop()
 
 if "att_state" not in st.session_state:
     st.session_state["att_state"] = AttendanceStreamState(engine, liveness_detector, db)
@@ -402,10 +424,11 @@ all_students_cnt = len(db.get_all_students())
 all_courses_df = db.get_courses()
 render_hero_header(all_students_cnt, len(all_courses_df), enable_liveness)
 
-tab1, tab2, tab3 = st.tabs([
-    "📷 Điểm danh Thời gian thực (Online Camera)",
+tab1, tab2, tab3, tab4 = st.tabs([
+    "📷 Điểm danh Thời gian thực",
     "🧑‍🎓 Đăng ký Sinh viên mới",
     "📊 Thống kê & Tổng hợp Môn học",
+    "🛠️ Quản trị, Có phép & Nhật ký",
 ])
 
 # =========================================================
@@ -648,3 +671,5 @@ with tab3:
             use_container_width=True,
             key=f"w_dl_course_{rep_cid}",
         )
+with tab4:
+    render_admin_tab(db, engine, current_user)

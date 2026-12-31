@@ -41,7 +41,7 @@ class AttendanceDB:
         return True
 
     def ensure_schema(self):
-        """Tự động bổ sung bảng MonHoc, cột khung giờ BuoiHoc, GhiChu DiemDanh và CanhBaoGiaMao."""
+        """Tự động đảm bảo đủ 7 bảng: MonHoc, SinhVien, BuoiHoc, DiemDanh, CanhBaoGiaMao, NguoiDung, NhatKyChinhSua."""
         with self.get_connection() as conn:
             cur = conn.cursor()
             cur.execute(
@@ -91,6 +91,36 @@ class AttendanceDB:
                     );
                 """
             )
+            cur.execute(
+                """
+                IF OBJECT_ID('NguoiDung', 'U') IS NULL
+                    CREATE TABLE NguoiDung (
+                        MaNguoiDung INT IDENTITY(1,1) PRIMARY KEY,
+                        TenDangNhap NVARCHAR(50) NOT NULL UNIQUE,
+                        HoTen NVARCHAR(100) NOT NULL,
+                        MatKhauHash NVARCHAR(256) NOT NULL,
+                        VaiTro NVARCHAR(20) NOT NULL,
+                        TrangThai BIT NOT NULL DEFAULT 1,
+                        NgayTao DATETIME DEFAULT GETDATE()
+                    );
+                """
+            )
+            cur.execute(
+                """
+                IF OBJECT_ID('NhatKyChinhSua', 'U') IS NULL
+                    CREATE TABLE NhatKyChinhSua (
+                        MaLog INT IDENTITY(1,1) PRIMARY KEY,
+                        ThoiGian DATETIME DEFAULT GETDATE(),
+                        NguoiThucHien NVARCHAR(50) NOT NULL,
+                        VaiTro NVARCHAR(20) NOT NULL,
+                        HanhDong NVARCHAR(80) NOT NULL,
+                        DoiTuong NVARCHAR(100) NOT NULL,
+                        GiaTriCu NVARCHAR(250) NULL,
+                        GiaTriMoi NVARCHAR(250) NULL,
+                        LyDo NVARCHAR(250) NULL
+                    );
+                """
+            )
             conn.commit()
 
     # -------------------- SINH VIÊN --------------------
@@ -123,6 +153,30 @@ class AttendanceDB:
             )
             conn.commit()
 
+    def update_student(self, student_id, full_name, class_name, actor_user="system", actor_role="ADMIN", reason="Cập nhật hồ sơ"):
+        with self.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT HoTen, Lop FROM SinhVien WHERE MaSV = ?", (student_id,))
+            row = cur.fetchone()
+            old_val = f"{row[0]} ({row[1]})" if row else "-"
+            cur.execute(
+                "UPDATE SinhVien SET HoTen = ?, Lop = ? WHERE MaSV = ?",
+                (full_name, class_name, student_id),
+            )
+            conn.commit()
+        self.log_audit(actor_user, actor_role, "SUA_SINH_VIEN", student_id, old_val, f"{full_name} ({class_name})", reason)
+
+    def delete_student(self, student_id, actor_user="system", actor_role="ADMIN", reason="Xóa hồ sơ"):
+        with self.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT HoTen, Lop FROM SinhVien WHERE MaSV = ?", (student_id,))
+            row = cur.fetchone()
+            old_val = f"{row[0]} ({row[1]})" if row else student_id
+            cur.execute("DELETE FROM DiemDanh WHERE MaSV = ?", (student_id,))
+            cur.execute("DELETE FROM SinhVien WHERE MaSV = ?", (student_id,))
+            conn.commit()
+        self.log_audit(actor_user, actor_role, "XOA_SINH_VIEN", student_id, old_val, "Đã xóa", reason)
+
     def get_all_students(self):
         query = "SELECT MaSV, HoTen, Lop, NgayDangKy FROM SinhVien ORDER BY MaSV"
         with self.get_connection() as conn:
@@ -152,11 +206,7 @@ class AttendanceDB:
     def get_courses(self):
         query = """
             SELECT
-                m.MaMon,
-                m.TenMonHoc,
-                m.NgayBatDau,
-                m.NgayKetThuc,
-                m.TongSoBuoi,
+                m.MaMon, m.TenMonHoc, m.NgayBatDau, m.NgayKetThuc, m.TongSoBuoi,
                 COUNT(b.MaBuoi) AS SoBuoiDaTao
             FROM MonHoc m
             LEFT JOIN BuoiHoc b ON m.MaMon = b.MaMon
@@ -167,7 +217,6 @@ class AttendanceDB:
             return pd.read_sql(query, conn)
 
     def get_next_session_number(self, course_id, total_sessions=10):
-        """Trả về số thứ tự buổi nhỏ nhất chưa tạo trong 1..total_sessions, hoặc None nếu đã đủ."""
         with self.get_connection() as conn:
             cur = conn.cursor()
             cur.execute(
@@ -182,17 +231,8 @@ class AttendanceDB:
 
     # -------------------- BUỔI HỌC --------------------
     def create_session(
-        self,
-        subject_name,
-        ngay_hoc,
-        ca_hoc,
-        start_t,
-        end_t,
-        on_time_end_t,
-        late_end_t,
-        total_min,
-        course_id=None,
-        session_order=None,
+        self, subject_name, ngay_hoc, ca_hoc, start_t, end_t,
+        on_time_end_t, late_end_t, total_min, course_id=None, session_order=None,
     ):
         with self.get_connection() as conn:
             cur = conn.cursor()
@@ -231,6 +271,18 @@ class AttendanceDB:
             conn.commit()
             return new_id
 
+    def delete_session(self, session_id, actor_user="system", actor_role="ADMIN", reason="Xóa buổi học"):
+        with self.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT TenMonHoc FROM BuoiHoc WHERE MaBuoi = ?", (int(session_id),))
+            row = cur.fetchone()
+            old_val = row[0] if row else f"Buổi #{session_id}"
+            cur.execute("DELETE FROM CanhBaoGiaMao WHERE MaBuoi = ?", (int(session_id),))
+            cur.execute("DELETE FROM DiemDanh WHERE MaBuoi = ?", (int(session_id),))
+            cur.execute("DELETE FROM BuoiHoc WHERE MaBuoi = ?", (int(session_id),))
+            conn.commit()
+        self.log_audit(actor_user, actor_role, "XOA_BUOI_HOC", f"Buoi #{session_id}", old_val, "Đã xóa", reason)
+
     def get_sessions(self, course_id=None):
         if course_id is not None:
             query = """
@@ -256,7 +308,7 @@ class AttendanceDB:
         with self.get_connection() as conn:
             return pd.read_sql(query, conn)
 
-    # -------------------- ĐIỂM DANH & CẢNH BÁO GIẢ MẠO --------------------
+    # -------------------- ĐIỂM DANH & CHỈNH SỬA THỦ CÔNG --------------------
     def get_marked_status_map(self, session_id):
         with self.get_connection() as conn:
             cur = conn.cursor()
@@ -264,14 +316,8 @@ class AttendanceDB:
             return {row[0]: row[1] for row in cur.fetchall()}
 
     def mark_attendance(
-        self,
-        session_id,
-        student_id,
-        confidence,
-        trang_thai="Đúng giờ",
-        auth_method="Khuôn mặt + Liveness",
-        note=None,
-        scanned_at=None,
+        self, session_id, student_id, confidence,
+        trang_thai="Đúng giờ", auth_method="Khuôn mặt + Liveness", note=None, scanned_at=None,
     ):
         with self.get_connection() as conn:
             cur = conn.cursor()
@@ -291,15 +337,7 @@ class AttendanceDB:
                     )
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (
-                        session_id,
-                        student_id,
-                        round(float(confidence), 4),
-                        trang_thai,
-                        auth_method,
-                        note,
-                        scanned_at,
-                    ),
+                    (session_id, student_id, round(float(confidence), 4), trang_thai, auth_method, note, scanned_at),
                 )
             else:
                 cur.execute(
@@ -313,6 +351,40 @@ class AttendanceDB:
                 )
             conn.commit()
             return True, f"Ghi nhận: {trang_thai}"
+
+    def manual_update_attendance(self, session_id, student_id, new_status, reason, actor_user, actor_role):
+        """Chuyển trạng thái thủ công (VD: Có phép) có ghi Audit Log."""
+        note_txt = f"[Thủ công bởi {actor_user}] {reason}"
+        with self.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT TrangThai FROM DiemDanh WHERE MaBuoi = ? AND MaSV = ?",
+                (int(session_id), student_id),
+            )
+            existing = cur.fetchone()
+            old_status = existing[0] if existing else "Chưa điểm danh"
+            if existing:
+                cur.execute(
+                    """
+                    UPDATE DiemDanh
+                    SET TrangThai = ?, PhuongThucXacThuc = N'Cập nhật thủ công', GhiChu = ?
+                    WHERE MaBuoi = ? AND MaSV = ?
+                    """,
+                    (new_status, note_txt, int(session_id), student_id),
+                )
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO DiemDanh (MaBuoi, MaSV, DoTinCay, TrangThai, PhuongThucXacThuc, GhiChu)
+                    VALUES (?, ?, 0.0, ?, N'Cập nhật thủ công', ?)
+                    """,
+                    (int(session_id), student_id, new_status, note_txt),
+                )
+            conn.commit()
+
+        action = "CAP_NHAT_CO_PHEP" if new_status == "Có phép" else "SUA_DIEM_DANH"
+        self.log_audit(actor_user, actor_role, action, f"Buoi #{session_id} - {student_id}", old_status, new_status, reason)
+        return old_status
 
     def get_scanned_attendance(self, session_id):
         query = """
@@ -362,6 +434,7 @@ class AttendanceDB:
         with self.get_connection() as conn:
             return pd.read_sql(query, conn, params=[int(course_id)])
 
+    # -------------------- CẢNH BÁO GIẢ MẠO --------------------
     def log_spoof_attempt(self, session_id, student_id, reason, evidence_path=None):
         with self.get_connection() as conn:
             cur = conn.cursor()
@@ -403,3 +476,114 @@ class AttendanceDB:
         """
         with self.get_connection() as conn:
             return pd.read_sql(query, conn, params=[int(course_id)])
+
+    # -------------------- NGƯỜI DÙNG & PHÂN QUYỀN (RBAC) --------------------
+    def ensure_default_users(self, hash_fn):
+        with self.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT COUNT(*) FROM NguoiDung")
+            if int(cur.fetchone()[0]) == 0:
+                cur.execute(
+                    "INSERT INTO NguoiDung (TenDangNhap, HoTen, MatKhauHash, VaiTro, TrangThai) VALUES (?, ?, ?, ?, 1)",
+                    ("admin", "Quản trị viên Hệ thống", hash_fn("Admin@123"), "ADMIN"),
+                )
+                cur.execute(
+                    "INSERT INTO NguoiDung (TenDangNhap, HoTen, MatKhauHash, VaiTro, TrangThai) VALUES (?, ?, ?, ?, 1)",
+                    ("giangvien", "Giảng viên Phụ trách", hash_fn("GV@12345"), "GIANG_VIEN"),
+                )
+                conn.commit()
+
+    def authenticate_user(self, username, password, verify_fn):
+        with self.get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT TenDangNhap, HoTen, MatKhauHash, VaiTro, TrangThai FROM NguoiDung WHERE TenDangNhap = ?",
+                (username,),
+            )
+            row = cur.fetchone()
+        if not row or not bool(row[4]):
+            return None
+        if verify_fn(password, row[2]):
+            return {"username": row[0], "full_name": row[1], "role": row[3]}
+        return None
+
+    def create_user(self, username, full_name, password_hash, role, actor_user="admin", actor_role="ADMIN"):
+        try:
+            with self.get_connection() as conn:
+                cur = conn.cursor()
+                cur.execute(
+                    "INSERT INTO NguoiDung (TenDangNhap, HoTen, MatKhauHash, VaiTro, TrangThai) VALUES (?, ?, ?, ?, 1)",
+                    (username, full_name, password_hash, role),
+                )
+                conn.commit()
+            self.log_audit(actor_user, actor_role, "TAO_TAI_KHOAN", username, "-", role, f"Tạo tài khoản {full_name}")
+            return True, f"Đã tạo tài khoản **{username}**."
+        except Exception as e:
+            return False, f"Không tạo được tài khoản (có thể tên đăng nhập đã tồn tại): {e}"
+
+    def get_users(self):
+        query = """
+            SELECT TenDangNhap AS [Tên đăng nhập], HoTen AS [Họ và tên],
+                   VaiTro AS [Vai trò], TrangThai AS [Trạng thái], NgayTao AS [Ngày tạo]
+            FROM NguoiDung
+            ORDER BY MaNguoiDung ASC
+        """
+        with self.get_connection() as conn:
+            return pd.read_sql(query, conn)
+
+    def update_user_password(self, username, new_hash):
+        with self.get_connection() as conn:
+            conn.cursor().execute(
+                "UPDATE NguoiDung SET MatKhauHash = ? WHERE TenDangNhap = ?",
+                (new_hash, username),
+            )
+            conn.commit()
+
+    def set_user_active(self, username, active, actor_user="admin", actor_role="ADMIN"):
+        with self.get_connection() as conn:
+            conn.cursor().execute(
+                "UPDATE NguoiDung SET TrangThai = ? WHERE TenDangNhap = ?",
+                (1 if active else 0, username),
+            )
+            conn.commit()
+        lbl = "Mở khóa" if active else "Khóa"
+        self.log_audit(actor_user, actor_role, "CAP_NHAT_TAI_KHOAN", username, "-", lbl, f"{lbl} tài khoản")
+
+    # -------------------- NHẬT KÝ KIỂM TOÁN (AUDIT LOG) --------------------
+    def log_audit(self, actor_user, actor_role, action, target, old_val, new_val, reason=None):
+        with self.get_connection() as conn:
+            conn.cursor().execute(
+                """
+                INSERT INTO NhatKyChinhSua (
+                    NguoiThucHien, VaiTro, HanhDong, DoiTuong, GiaTriCu, GiaTriMoi, LyDo
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(actor_user),
+                    str(actor_role),
+                    str(action),
+                    str(target),
+                    str(old_val) if old_val is not None else None,
+                    str(new_val) if new_val is not None else None,
+                    str(reason) if reason is not None else None,
+                ),
+            )
+            conn.commit()
+
+    def get_audit_logs(self, limit=100):
+        query = f"""
+            SELECT TOP ({int(limit)})
+                ThoiGian AS [Thời gian],
+                NguoiThucHien AS [Người thực hiện],
+                VaiTro AS [Vai trò],
+                HanhDong AS [Hành động],
+                DoiTuong AS [Đối tượng],
+                ISNULL(GiaTriCu, N'-') AS [Giá trị cũ],
+                ISNULL(GiaTriMoi, N'-') AS [Giá trị mới],
+                ISNULL(LyDo, N'-') AS [Lý do]
+            FROM NhatKyChinhSua
+            ORDER BY MaLog DESC
+        """
+        with self.get_connection() as conn:
+            return pd.read_sql(query, conn)
