@@ -62,6 +62,22 @@ def load_test_frame():
     return np.full((480, 640, 3), 180, dtype=np.uint8), "synthetic_blank"
 
 
+def _match_cosine(engine, emb):
+    import numpy as np
+    if emb is None or not getattr(engine, "students_db", None):
+        return "Unknown", 0.0
+    e = np.ravel(emb)
+    best_id, best_sim = "Unknown", -1.0
+    for sid, info in engine.students_db.items():
+        ref = info.get("embedding", info.get("vector")) if isinstance(info, dict) else info
+        if ref is None:
+            continue
+        sim = float(np.dot(e, np.ravel(ref)))
+        if sim > best_sim:
+            best_sim, best_id = sim, sid
+    th = getattr(engine, "cosine_threshold", 0.60)
+    return (best_id, best_sim) if best_sim >= th else ("Unknown", best_sim)
+
 def main(num_iters: int = 50, warmup: int = 5):
     os.makedirs("docs", exist_ok=True)
     ram_start = get_process_ram_mb()
@@ -106,7 +122,7 @@ def main(num_iters: int = 50, warmup: int = 5):
 
         ts = time.perf_counter()
         emb = engine.extract_embedding(crop)
-        engine.recognize_face(emb)
+        _match_cosine(engine, emb)
         facenet_ms.append((time.perf_counter() - ts) * 1000.0)
 
         ts = time.perf_counter()

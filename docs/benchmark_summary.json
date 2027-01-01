@@ -1,0 +1,44 @@
+{
+  "os": "Windows-11-10.0.26300-SP0",
+  "cpu": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+  "python": "3.14.6",
+  "frame_source": "enrolled_composite (sample_01.jpg)",
+  "num_iters": 50,
+  "load_ms": {
+    "face_engine": 327.2,
+    "liveness_detector": 45.1
+  },
+  "ram_mb": {
+    "baseline": 408.9,
+    "after_ai": 646.1,
+    "after_ai_and_liveness": 675.1,
+    "liveness_delta": 29.0
+  },
+  "latency": {
+    "yolo": {
+      "mean_ms": 32.46,
+      "std_ms": 6.5,
+      "p95_ms": 40.0
+    },
+    "facenet_cosine": {
+      "mean_ms": 27.14,
+      "std_ms": 4.18,
+      "p95_ms": 32.96
+    },
+    "liveness": {
+      "mean_ms": 10.77,
+      "std_ms": 1.68,
+      "p95_ms": 14.39
+    },
+    "full_ai": {
+      "mean_ms": 59.59,
+      "std_ms": 10.32,
+      "p95_ms": 72.55
+    }
+  },
+  "effective_fps": {
+    "mode_a_every_frame_ai_no_liveness": 16.8,
+    "mode_b_skip_frame_ai_no_liveness": 33.6,
+    "mode_c_hybrid_skip_ai_every_liveness": 24.7
+  }
+}

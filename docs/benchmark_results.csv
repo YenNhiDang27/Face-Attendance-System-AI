@@ -1,0 +1,5 @@
+﻿ThanhPhan,mean_ms,std_ms,p95_ms
+YOLOv8n detect_faces,32.46,6.5,40.0
+FaceNet 512-D + Cosine,27.14,4.18,32.96
+MediaPipe Liveness (EAR/MAR/Yaw/HSV),10.77,1.68,14.39
+Chuoi AI day du (YOLO + FaceNet),59.59,10.32,72.55
